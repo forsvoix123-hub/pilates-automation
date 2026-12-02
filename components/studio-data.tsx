@@ -110,7 +110,7 @@ export function StudioDataProvider({ admin = false, children }: { admin?: boolea
       {(message || busy || (!snapshot && refreshing)) && <div className="frame py-2">
         {(busy || (!snapshot && refreshing)) && <p role="status">{snapshot ? "Обновление данных…" : "Загрузка данных студии…"}</p>}
         {message && <div className="flex flex-wrap items-center gap-3">
-          <p role="alert">{message}</p><button className="button" disabled={busy || refreshing} onClick={() => void refresh()}>Обновить</button>
+          <p role="alert" className="whitespace-pre-line break-words">{message}</p><button className="button" disabled={busy || refreshing} onClick={() => void refresh()}>Обновить</button>
           {!snapshot && <a className="contact-link" href={admin ? "/login?next=admin" : "/login"}>Войти снова</a>}
         </div>}
       </div>}

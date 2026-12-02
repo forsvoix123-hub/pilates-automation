@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { bookingDisplayStatus, classHasStarted, freeCancellationUntil, formatDate, formatPrice, seatsTaken, type Direction, type Locale, type Slot } from "@/lib/demo";
+import { bookingDisplayStatus, classHasStarted, freeCancellationUntil, formatDate, formatPrice, hasBookingSpace, seatsTaken, type Direction, type Locale, type Slot } from "@/lib/demo";
 import { logout } from "@/app/auth-actions";
-import { bookingForSchedule, bookingMode, membershipStatus } from "@/lib/supabase/model";
+import { bookingForSchedule, bookingMembershipText, bookingMode, membershipStatus } from "@/lib/supabase/model";
 import { useStudioData, useVisibleStudioRefresh } from "./studio-data";
 import { ScheduleFilters, useScheduleFilters } from "./schedule-filters";
 
@@ -23,9 +23,22 @@ const tabs = ["catalog", "schedule", "bookings", "account", "contact"] as const;
 const directions = ["pilates", "beauty"] as const;
 const languages = { ru: "Русский", en: "English", sr: "Srpski" };
 const membershipLabels = {
-  ru: { active: "Действует", expired: "Срок истёк", future: "Ещё не действует", unconfigured: "Требует настройки" },
-  en: { active: "Active", expired: "Expired", future: "Not yet active", unconfigured: "Setup required" },
-  sr: { active: "Aktivna", expired: "Istekla", future: "Još nije aktivna", unconfigured: "Potrebno podešavanje" },
+  ru: { active: "Действует", expired: "Срок истёк", future: "Ещё не действует", unconfigured: "Требует настройки", awaitingActivation: "Ожидает активации · можно записываться", frozen: "Заморожен" },
+  en: { active: "Active", expired: "Expired", future: "Not yet active", unconfigured: "Setup required", awaitingActivation: "Awaiting activation · available to book", frozen: "Frozen" },
+  sr: { active: "Aktivna", expired: "Istekla", future: "Još nije aktivna", unconfigured: "Potrebno podešavanje", awaitingActivation: "Čeka aktivaciju · rezervacije su moguće", frozen: "Zamrznuta" },
+};
+const additionalKinds = {
+  ru: { pair: "Парное", procedure: "Процедура" },
+  en: { pair: "Pair session", procedure: "Treatment" },
+  sr: { pair: "Termin za dvoje", procedure: "Tretman" },
+};
+const specialBooking = {
+  ru: { admin: "Запись через администратора", pairFree: "Тренировка для пары свободна", pairTaken: "Парная тренировка занята",
+    pairPrice: "за двоих", legacyPrice: "за участника", waiting: "Администратор решит, списывать ли занятие", late: "Резерв сохранится до решения администратора. Отменить запись?" },
+  en: { admin: "Book through the studio", pairFree: "Pair session available", pairTaken: "Pair session booked",
+    pairPrice: "for two", legacyPrice: "per person", waiting: "The studio will decide whether to charge a session", late: "The session stays reserved until the studio reviews it. Cancel this booking?" },
+  sr: { admin: "Zakazivanje preko administratora", pairFree: "Termin za dvoje je slobodan", pairTaken: "Termin za dvoje je zauzet",
+    pairPrice: "za dvoje", legacyPrice: "po osobi", waiting: "Administrator će odlučiti o naplati termina", late: "Termin ostaje rezervisan do odluke administratora. Otkazati rezervaciju?" },
 };
 const bookingStatusText = {
   ru: { pending: "Ожидает подтверждения", confirmed: "Подтверждена", rejected: "Заявка отклонена", cancelled: "Запись отменена", clientCancelled: "Вы отменили запись", adminCancelled: "Администратор отменил запись", classCancelled: "Занятие отменено", attended: "Посещение отмечено", retry: "Подать заявку повторно", refresh: "Обновить", refreshing: "Обновляем…", missingSlot: "Сведения о занятии недоступны" },
@@ -56,9 +69,12 @@ export function Studio() {
   const t = { ...messages[locale], ...bookingMessages[locale] };
   const account = accountText[locale];
   const statusText = { ...bookingStatusText[locale], ...cancellationText[locale] };
+  const kinds = { group: t.group, individual: t.individual, ...additionalKinds[locale] };
   const availability = bookingAvailability[locale];
+  const special = specialBooking[locale];
   const visibleServices = state.services.filter((service) => service.direction === direction && service.active !== false);
-  const filters = useScheduleFilters(state.slots.filter((slot) => !slot.cancelled && state.services.some((service) => service.direction === direction && service.id === slot.service)));
+  const filters = useScheduleFilters(state.slots.filter((slot) => !slot.cancelled &&
+    !slot.legacyPairPrice && visibleServices.some((service) => service.id === slot.service)));
   const me = state.clients.find((client) => client.id === clientId);
 
   useVisibleStudioRefresh(Boolean(clientId) && (tab === "schedule" || tab === "bookings" || tab === "account"), refresh);
@@ -67,15 +83,20 @@ export function Studio() {
     const service = state.services.find((item) => item.id === slot.service);
     const schedule = history ? undefined : bookingForSchedule(state, slot);
     const booking = history ?? schedule?.active;
+    const membership = history && bookingMembershipText(history, state.memberships, locale);
     const free = Math.max(0, slot.capacity - seatsTaken(state, slot));
+    const hasSpace = hasBookingSpace(state, slot);
+    const pair = slot.kind === "pair";
     const mode = schedule && bookingMode(state, clientId, slot);
     const started = classHasStarted(slot);
     const cutoff = history?.status === "confirmed" && history.membershipId && !slot.cancelled
-      ? freeCancellationUntil(slot, state.freeCancellationHours) : undefined;
+      ? freeCancellationUntil(slot, slot.freeCancellationHours ?? state.freeCancellationHours) : undefined;
+    const kind = kinds[slot.kind];
     const status = booking && (booking.status === "confirmed" && !history
       ? t.booked : statusText[bookingDisplayStatus(booking, slot.cancelled)]);
-    const action = started ? availability.started
-      : free === 0 ? t.full
+    const action = service?.adminOnly ? special.admin
+      : started ? availability.started
+      : !hasSpace ? t.full
       : mode === "exhausted" ? account.exhausted
       : mode === "book" ? schedule?.retry ? availability.bookAgain : t.book
       : schedule?.retry ? statusText.retry
@@ -83,22 +104,26 @@ export function Studio() {
     return (
       <li className="slot" key={history?.id ?? slot.id}>
         <div>
-          <strong>{service?.name[locale]}</strong><p>{formatDate(slot.date, locale)} · {slot.time} · {slot.specialist}</p>
-          {history && <p>{t[slot.kind]} · {status}</p>}
+          <strong>{slot.color && <span aria-hidden="true" className="mr-2 inline-block size-3 rounded-full" style={{ backgroundColor: slot.color }} />}{service?.name[locale]}</strong><p>{formatDate(slot.date, locale)} · {slot.time} · {slot.specialist}</p>
+          <p>{kind}{slot.duration !== undefined && ` · ${slot.duration} ${t.minute}`}{history && ` · ${status}`}</p>
+          {typeof slot.price === "number" && (!history || !history.membershipId) && <p>{formatPrice(slot.price, locale, slot.currency)}{pair && ` · ${slot.legacyPairPrice ? special.legacyPrice : special.pairPrice}`}</p>}
+          {history?.guestNote && <p>{history.guestNote}</p>}
+          {membership && <p>{membership}</p>}
           {history && slot.cancelled && (history.status === "attended" || history.status === "no_show") && <p>{statusText.classCancelled}</p>}
           {cutoff !== undefined && <p>{statusText.freeUntil} {new Intl.DateTimeFormat(locale === "sr" ? "sr-Latn" : locale, {
             dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Belgrade",
           }).format(cutoff)}</p>}
           {history?.membershipCharged && <p>{history.refundedAt ? statusText.refunded : statusText.charged}</p>}
-          {!history && <p>{account.seats}: {free} / {slot.capacity}</p>}
+          {history?.pairChargePending && <p>{special.waiting}</p>}
+          {!history && <p>{pair ? hasSpace ? special.pairFree : special.pairTaken : `${account.seats}: ${free} / ${slot.capacity}`}</p>}
         </div>
         {history ? !slot.cancelled && (history.status === "pending" || history.status === "confirmed") && (
           <button className="button" disabled={busy} onClick={() => {
-            if (cutoff !== undefined && Date.now() > cutoff && !window.confirm(statusText.lateWarning)) return;
+            if (cutoff !== undefined && Date.now() > cutoff && !window.confirm(pair ? special.late : statusText.lateWarning)) return;
             void save({ type: "booking-status", id: history.id, action: "cancel" });
           }}>{t.cancel}</button>
         ) : (
-          <button className="button" disabled={busy || !clientId || Boolean(booking) || started || free === 0 || mode === "exhausted"} onClick={() => void save({ type: "booking", slot: slot.id })}>
+          <button className="button" disabled={busy || !clientId || Boolean(booking) || started || !hasSpace || service?.adminOnly || mode === "exhausted"} onClick={() => void save({ type: "booking", slot: slot.id })}>
             {status ?? action}
           </button>
         )}
@@ -144,7 +169,13 @@ export function Studio() {
               {visibleServices.map((service) => (
                 <article className="card" key={service.id}>
                   <h3>{service.name[locale]}</h3><p>{service.description[locale]}</p>
-                  <div className="card-footer"><span>{service.duration} {t.minute} · {formatPrice(service.price, locale, service.currency)}</span><button className="button" onClick={() => { setTab("schedule"); void refresh(); }}>{t.schedule}</button></div>
+                  <div className="card-footer"><span>{service.duration} {t.minute}
+                    {typeof service.price === "number" && ` · ${formatPrice(service.price, locale, service.currency)}`}
+                    {service.kind === "pair" && typeof service.price === "number" && ` · ${special.pairPrice}`}</span>
+                    <button className="button" onClick={() => {
+                      setTab(service.adminOnly ? "contact" : "schedule");
+                      if (!service.adminOnly) void refresh();
+                    }}>{service.adminOnly ? special.admin : t.schedule}</button></div>
                 </article>
               ))}
             </div>
@@ -153,9 +184,9 @@ export function Studio() {
             <>
               <ScheduleFilters filters={filters} labels={t} />
               {filters.visible.length === 0 && <p>{t.noResults}</p>}
-              {(["group", "individual"] as const).map((kind) => {
+              {(["group", "individual", "pair", "procedure"] as const).map((kind) => {
                 const sessions = filters.visible.filter((slot) => slot.kind === kind);
-                return sessions.length > 0 && <section className="mb-5" key={kind}><h3 className="mb-3">{t[kind]}</h3><ul className="surface">{sessions.map((slot) => renderSlot(slot))}</ul></section>;
+                return sessions.length > 0 && <section className="mb-5" key={kind}><h3 className="mb-3">{kinds[kind]}</h3><ul className="surface">{sessions.map((slot) => renderSlot(slot))}</ul></section>;
               })}
               {!clientId && <p role="status">{account.noProfile}</p>}
             </>
@@ -163,7 +194,9 @@ export function Studio() {
           {tab === "bookings" && (state.bookings.length ? <ul className="surface">{state.bookings.map((booking) => {
             const slot = state.slots.find((item) => item.id === booking.slot);
             return slot ? renderSlot(slot, booking) : (
-              <li className="slot" key={booking.id}><div><strong>{statusText[bookingDisplayStatus(booking)]}</strong><p>{statusText.missingSlot}</p></div></li>
+              <li className="slot" key={booking.id}><div><strong>{statusText[bookingDisplayStatus(booking)]}</strong><p>{statusText.missingSlot}</p>
+                {booking.membershipId && <p>{bookingMembershipText(booking, state.memberships, locale)}</p>}
+              </div></li>
             );
           })}</ul> : <p>{clientId ? t.noBookings : account.noProfile}</p>)}
           {tab === "account" && (
@@ -176,7 +209,7 @@ export function Studio() {
                       membershipLabels[locale][membershipStatus(item, state.today)],
                       item.startsOn && `${account.from} ${formatDate(item.startsOn, locale)}`,
                       item.expiresOn && `${account.until} ${formatDate(item.expiresOn, locale)}`,
-                      !item.startsOn && !item.expiresOn && account.unbounded,
+                      !item.autoActivation && !item.startsOn && !item.expiresOn && account.unbounded,
                     ].filter(Boolean).join(" · ")}</p>
                     <p>{t.left}: {item.remaining} / {item.total} · {account.reserved}: {item.reserved} · {account.available}: {item.direction && (!item.expiresOn || item.expiresOn >= state.today) ? item.remaining - item.reserved : 0}</p>
                   </div>

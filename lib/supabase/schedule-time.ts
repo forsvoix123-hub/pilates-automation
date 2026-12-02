@@ -24,3 +24,12 @@ export function studioTimestamp(date: string, time: string) {
   });
   return matches.length === 1 ? matches[0].toISOString() : null;
 }
+
+export function scheduleCalendarRange(date: string, view: "day" | "week") {
+  if (view === "day") return { first: date, last: date };
+  const day = new Date(`${date}T12:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+  const first = day.toISOString().slice(0, 10);
+  day.setUTCDate(day.getUTCDate() + 6);
+  return { first, last: day.toISOString().slice(0, 10) };
+}
