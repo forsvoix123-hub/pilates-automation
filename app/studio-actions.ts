@@ -37,9 +37,10 @@ type SnapshotRow = {
 export async function loadStudio(admin: boolean): Promise<{ data?: StudioData; clientId?: string; error?: string; denied?: boolean }> {
   const session = await studioSession();
   if (!session.db || !session.userId) return { error: session.error ?? "Войдите, чтобы загрузить данные.", denied: true };
-  const [{ data: rows, error }, access] = await Promise.all([
+  const [{ data: rows, error }, access, telegram] = await Promise.all([
     session.db.rpc("load_studio_snapshot", { p_admin: admin }),
     admin ? session.db.rpc("list_studio_client_access") : null,
+    session.db.rpc("list_studio_telegram_status", { p_admin: admin }),
   ]);
   const snapshot = rows as SnapshotRow | null;
   if (error || !snapshot) {
@@ -55,6 +56,7 @@ export async function loadStudio(admin: boolean): Promise<{ data?: StudioData; c
   const data: StudioData = {
     clients: clients.map((row) => ({ id: row.id, name: row.name, contact: row.email ?? "" })),
     clientAccess: access?.error ? undefined : access?.data as ClientAccess[] | undefined,
+    telegramStatus: telegram.error ? undefined : telegram.data as StudioData["telegramStatus"],
     employees: trainers.map((row) => ({
       ...row, serviceIds: assignments.filter((item) => item.trainer_id === row.id).map((item) => item.service_id),
     })),

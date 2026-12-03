@@ -7,6 +7,7 @@ import { logout } from "@/app/auth-actions";
 import { bookingForSchedule, bookingMembershipText, bookingMode, membershipStatus } from "@/lib/supabase/model";
 import { useStudioData, useVisibleStudioRefresh } from "./studio-data";
 import { ScheduleFilters, useScheduleFilters } from "./schedule-filters";
+import { TelegramLink } from "./telegram-link";
 
 const messages = {
   ru: { title: "Время для себя", intro: "Осознанное движение и бережный уход в одном пространстве.", pilates: "Пилатес", beauty: "Косметология", catalog: "Услуги", schedule: "Расписание", account: "Мой кабинет", contact: "Связь", minute: "мин", book: "Записаться", cancel: "Отменить", full: "Мест нет", booked: "Вы записаны", noBookings: "У вас пока нет записей.", noSlots: "В этом направлении пока нет свободных дат в расписании.", plan: "Абонемент на пилатес", left: "Осталось занятий", contactTitle: "Связь с администратором", contactNote: "Демонстрационный адрес студии", subtitle: "Студия пилатеса и косметологии", language: "Язык", direction: "Направление", navigation: "Навигация" },
@@ -61,7 +62,7 @@ const accountText = {
   sr: { signOut: "Odjavi se", noProfile: "Zamolite studio da poveže vaš nalog sa profilom klijenta.", noPlan: "Još nemate članarine.", seats: "Slobodna mesta", exhausted: "Limit članarine je dostignut", available: "Dostupno za rezervaciju", reserved: "Rezervisano", from: "Od", until: "Do", unbounded: "Datumi nisu podešeni" },
 };
 
-export function Studio({ initialTab = "catalog" }: { initialTab?: (typeof tabs)[number] } = {}) {
+export function Studio({ initialTab = "catalog", inTelegram = false }: { initialTab?: (typeof tabs)[number]; inTelegram?: boolean } = {}) {
   const [locale, setLocale] = useState<Locale>("ru");
   const [direction, setDirection] = useState<Direction>("pilates");
   const [tab, setTab] = useState<(typeof tabs)[number]>(initialTab);
@@ -202,6 +203,7 @@ export function Studio({ initialTab = "catalog" }: { initialTab?: (typeof tabs)[
           {tab === "account" && (
             <div className="grid gap-4">
               {me ? <article className="card"><h3>{me.name}</h3>
+                <TelegramLink key={me.id} inTelegram={inTelegram} linked={state.telegramStatus?.find((item) => item.client_id === me.id)?.linked} refresh={refresh} />
                 {state.memberships.length ? state.memberships.map((item) => (
                   <div key={item.id} className="mt-4">
                     <strong>{item.name}{item.direction && ` · ${t[item.direction]}`}</strong>

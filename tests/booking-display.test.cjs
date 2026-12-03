@@ -105,6 +105,7 @@ test("the schedule offers the correct repeat action after either cancellation", 
       }),
     },
     "./schedule-filters": { ScheduleFilters: () => null, useScheduleFilters: (slots) => ({ visible: slots }) },
+    "./telegram-link": { TelegramLink: () => null },
   });
   const render = () => renderToStaticMarkup(React.createElement(Studio));
 

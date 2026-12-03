@@ -270,9 +270,10 @@ export function Admin() {
               <label>Email (необязательно)<input name="contact" type="email" maxLength={254} /></label>
               <button className="button">Добавить клиента</button>
             </form>
-            <Table headers={["Клиент", "Email", "Доступ к кабинету"]}>{state.clients.map((client) =>
+            <Table headers={["Клиент", "Email", "Доступ к кабинету", "Telegram"]}>{state.clients.map((client) =>
               <tr key={client.id}><td>{client.name}</td><td>{client.contact}</td><td><ClientInvitation clientId={client.id}
-                contact={client.contact} access={state.clientAccess?.find((item) => item.client_id === client.id)} refresh={refresh} /></td></tr>)}</Table>
+                contact={client.contact} access={state.clientAccess?.find((item) => item.client_id === client.id)} refresh={refresh} /></td>
+                <td>{state.telegramStatus ? state.telegramStatus.find((item) => item.client_id === client.id)?.linked ? "Привязан" : "Не привязан" : "Статус недоступен"}</td></tr>)}</Table>
           </>
         )}
         {section === "Сотрудники" && <Employees state={state} setNotice={setNotice} />}

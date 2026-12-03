@@ -44,6 +44,7 @@ export type StudioData = Omit<StudioSchedule, "bookings"> & {
   memberships: Membership[];
   membershipPlans: MembershipPlan[];
   clientAccess?: ClientAccess[];
+  telegramStatus?: { client_id: string; linked: boolean }[];
   today: string;
   freeCancellationHours: number;
 };

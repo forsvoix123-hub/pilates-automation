@@ -4,6 +4,8 @@ const { resolve } = require("node:path");
 const { test } = require("node:test");
 const { PGlite } = require("@electric-sql/pglite");
 const { btree_gist } = require("@electric-sql/pglite/contrib/btree_gist");
+const { pgcrypto } = require("@electric-sql/pglite/contrib/pgcrypto");
+const { createHmac } = require("node:crypto");
 
 const sqlRoot = resolve(__dirname, "../supabase");
 const migrations = readdirSync(resolve(sqlRoot, "migrations")).sort();
@@ -12,6 +14,7 @@ const cancellationRules = "20261125000900_harmony_cancellation_and_refunds.sql";
 const serviceConfiguration = "20261130001300_harmony_service_configuration.sql";
 const exclusivePairs = "20261130001400_harmony_exclusive_pair_bookings.sql";
 const recurringSchedule = "20261201001700_harmony_recurring_schedule.sql";
+const telegramLink = "20261203001800_harmony_telegram_link.sql";
 const uuid = (prefix, suffix) => `${prefix}0000000-0000-4000-8000-${String(suffix).padStart(12, "0")}`;
 const admin = uuid(7, 1);
 const client = uuid(7, 2);
@@ -19,8 +22,8 @@ const otherClient = uuid(7, 3);
 const profile = uuid(1, 1);
 const legacyMembership = uuid(6, 1);
 
-async function fixture(t, { legacy = false, beforeServiceConfiguration = false, beforeExclusivePairs = false, recurring = false, beforeRecurring = false } = {}) {
-  const db = new PGlite(recurring || beforeRecurring ? { extensions: { btree_gist } } : undefined);
+async function fixture(t, { legacy = false, beforeServiceConfiguration = false, beforeExclusivePairs = false, recurring = false, beforeRecurring = false, telegram = false } = {}) {
+  const db = new PGlite({ extensions: { ...(recurring || beforeRecurring ? { btree_gist } : {}), ...(telegram ? { pgcrypto } : {}) } });
   t.after(() => db.close());
   const query = (statement, values) => db.query(statement, values);
   const row = async (statement, values) => (await query(statement, values)).rows[0];
@@ -38,9 +41,10 @@ async function fixture(t, { legacy = false, beforeServiceConfiguration = false, 
   `);
   for (const file of migrations.filter((file) => (!legacy || file < latest) &&
     (!beforeServiceConfiguration || file < serviceConfiguration) &&
-    (!beforeExclusivePairs || file < exclusivePairs) && file !== recurringSchedule)) await migrate(file);
+    (!beforeExclusivePairs || file < exclusivePairs) && file !== recurringSchedule && file !== telegramLink)) await migrate(file);
   await db.exec(readFileSync(resolve(sqlRoot, "seed.sql"), "utf8"));
   if (recurring) await migrate(recurringSchedule);
+  if (telegram) await migrate(telegramLink);
   await query("insert into auth.users(id) values ($1), ($2), ($3)", [admin, client, otherClient]);
   await query("insert into harmony_private.admin_users values ($1)", [admin]);
   await query("update public.clients set auth_user_id = $1 where id = $2", [client, profile]);
@@ -1065,6 +1069,54 @@ test("dates and direction scope eligibility and several passes are used in expir
   assert.deepEqual(await db.balance(long.id), { remaining: 2, reserved: 2, available: 0 });
   assert.deepEqual(await db.balance(short.id), { remaining: 1, reserved: 1, available: 0 });
   await assert.rejects(db.book(noMatching), { code: "HF001" });
+});
+
+test("Telegram link proofs bind to one recent confirmed client, reject reuse and support unlinking", async (t) => {
+  const db = await fixture(t, { recurring: true, telegram: true });
+  const secret = Buffer.alloc(32, 7);
+  await db.query("insert into harmony_private.telegram_link_config(signing_key) values (decode($1,'hex'))", [secret.toString("hex")]);
+  await db.query("update auth.users set email_confirmed_at=now() where id=$1 or id=$2", [client, otherClient]);
+  const issued = Math.floor(Date.now() / 1000);
+  const password = { amr: [{ method: "password", timestamp: issued }] };
+  const makeProof = (user, digit, id = "42000", date = issued) => {
+    const fingerprint = digit.repeat(64);
+    const sig = createHmac("sha256", secret).update(`harmony-telegram-link-v1:${user}:${id}:${date}:${fingerprint}`).digest("hex");
+    return [id, date, fingerprint, sig];
+  };
+  const link = (user, proof, claims = password) => db.as(user, () =>
+    db.query("select public.link_studio_telegram($1,$2,$3,$4)", proof), claims);
+  const status = (user, adminView = false) => db.as(user, async () =>
+    (await db.query("select * from public.list_studio_telegram_status($1)", [adminView])).rows);
+  const proof = makeProof(client, "a");
+  await assert.rejects(link(client, proof, { amr: [{ method: "password", timestamp: issued - 601 }] }), { code: "HF036" });
+  await assert.rejects(link(client, proof, { amr: [{ method: "otp", timestamp: issued }] }), { code: "HF036" });
+  await assert.rejects(link(admin, makeProof(admin, "a")), { code: "42501" });
+  await assert.rejects(link(otherClient, proof), { code: "HF037" });
+  await assert.rejects(link(client, ["42001", ...proof.slice(1)]), { code: "HF037" });
+  await assert.rejects(link(client, makeProof(client, "c", "42000", issued - 301)), { code: "HF037" });
+  await db.query("update auth.users set email_confirmed_at=null where id=$1", [client]);
+  await assert.rejects(link(client, proof), { code: "42501" });
+  await db.query("update auth.users set email_confirmed_at=now() where id=$1", [client]);
+  await link(client, proof);
+  assert.deepEqual(await status(client), [{ client_id: profile, linked: true }]);
+  assert.deepEqual(await status(otherClient), [{ client_id: uuid(1, 3), linked: false }]);
+  assert((await status(admin, true)).some((row) => row.client_id === profile && row.linked));
+  await assert.rejects(status(otherClient, true), { code: "42501" });
+  await assert.rejects(link(otherClient, makeProof(otherClient, "a")), { code: "HF037" });
+  await assert.rejects(link(otherClient, makeProof(otherClient, "b")), { code: "HF038" });
+  await assert.rejects(link(client, makeProof(client, "d", "42002")), { code: "HF038" });
+  await assert.rejects(db.as(client, () => db.query("select * from harmony_private.telegram_link_config")), { code: "42501" });
+  await assert.rejects(db.as(client, () => db.query("select * from harmony_private.telegram_links")), { code: "42501" });
+  assert.equal((await db.row("select has_function_privilege('anon', 'public.link_studio_telegram(bigint,bigint,text,text)', 'execute') as allowed")).allowed, false);
+  await assert.rejects(db.as(client, () => db.query("select public.unlink_studio_telegram()")), { code: "HF036" });
+  await db.as(otherClient, () => db.query("select public.unlink_studio_telegram()"), password);
+  assert.equal((await status(client))[0].linked, true);
+  await db.as(client, () => db.query("select public.unlink_studio_telegram()"), password);
+  assert.equal((await status(client))[0].linked, false);
+  await assert.rejects(link(client, proof), { code: "HF037" });
+  await link(otherClient, makeProof(otherClient, "b"));
+  assert.equal((await status(otherClient))[0].linked, true);
+  assert.equal((await db.row("select count(*)::int as count from harmony_private.telegram_links")).count, 2);
 });
 
 test("client and CRM snapshots respect RLS and include schedules beyond the PostgREST row limit", async (t) => {

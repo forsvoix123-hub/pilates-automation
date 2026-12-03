@@ -11,5 +11,5 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
     return <main className="frame content"><p role="alert">{session.error}</p></main>;
   }
   if (!session.userId) return <Login admin={false} failedLogout={false} telegramTab={initialTab} />;
-  return <StudioDataProvider><Studio initialTab={initialTab} /></StudioDataProvider>;
+  return <StudioDataProvider><Studio initialTab={initialTab} inTelegram /></StudioDataProvider>;
 }
