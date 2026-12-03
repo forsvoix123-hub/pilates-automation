@@ -19,6 +19,48 @@ function loadSource(path, imports = {}) {
 const domain = loadSource("lib/demo.ts");
 const model = loadSource("lib/supabase/model.ts", { "@/lib/demo": domain });
 
+test("the Telegram route uses normal login before it renders the existing studio", async () => {
+  let session = {};
+  const Login = () => null;
+  const Studio = () => null;
+  const Provider = () => null;
+  const page = loadSource("app/telegram/page.tsx", {
+    "@/components/login": { Login },
+    "@/components/studio": { Studio },
+    "@/components/studio-data": { StudioDataProvider: Provider },
+    "@/lib/supabase/server": { studioSession: async () => session },
+  }).default;
+  const props = { searchParams: Promise.resolve({ tab: "schedule" }) };
+  const guest = await page(props);
+  assert.equal(guest.type, Login);
+  assert.equal(guest.props.admin, false);
+  assert.equal(guest.props.telegramTab, "schedule");
+  session = { userId: "client" };
+  const signedIn = await page(props);
+  assert.equal(signedIn.type, Provider);
+  assert.equal(signedIn.props.children.type, Studio);
+  assert.equal(signedIn.props.children.props.initialTab, "schedule");
+  const unknownTab = await page({ searchParams: Promise.resolve({ tab: "https://other.example/" }) });
+  assert.equal(unknownTab.props.children.props.initialTab, "catalog");
+});
+
+test("Telegram sign-in returns only to a supported local section after Supabase accepts it", async () => {
+  let error = { code: "invalid_credentials" };
+  const { login } = loadSource("app/auth-actions.ts", {
+    "next/navigation": { redirect: (url) => { throw new Error(url); } },
+    "@/lib/supabase/server": { serverClient: async () => ({ auth: { signInWithPassword: async () => ({ error }) } }) },
+  });
+  const form = new FormData();
+  for (const [key, value] of Object.entries({ email: "test@example.com", password: "example", destination: "telegram", tab: "account" })) {
+    form.set(key, value);
+  }
+  assert.equal(await login("", form), "Неверный email или пароль.");
+  error = null;
+  await assert.rejects(login("", form), { message: "/telegram?tab=account" });
+  form.set("tab", "//other.example");
+  await assert.rejects(login("", form), { message: "/telegram" });
+});
+
 test("booking labels use the linked pass and distinguish identical unactivated passes", () => {
   const first = { id: "first-12345678", client: "client", name: "Group 6", autoActivation: true, startsOn: null, expiresOn: null };
   const second = { ...first, id: "second-87654321" };

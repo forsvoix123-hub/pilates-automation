@@ -15,7 +15,12 @@ export async function login(_previous: string, form: FormData) {
     if (error.code === "email_not_confirmed") return "Подтвердите email в Supabase Auth.";
     return "Войти не удалось. Повторите попытку позже.";
   }
-  redirect(form.get("destination") === "admin" ? "/admin" : "/");
+  const destination = form.get("destination");
+  if (destination === "telegram") {
+    const tab = form.get("tab");
+    redirect(tab === "schedule" || tab === "account" ? `/telegram?tab=${tab}` : "/telegram");
+  }
+  redirect(destination === "admin" ? "/admin" : "/");
 }
 
 export async function logout() {

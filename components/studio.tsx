@@ -61,10 +61,10 @@ const accountText = {
   sr: { signOut: "Odjavi se", noProfile: "Zamolite studio da poveže vaš nalog sa profilom klijenta.", noPlan: "Još nemate članarine.", seats: "Slobodna mesta", exhausted: "Limit članarine je dostignut", available: "Dostupno za rezervaciju", reserved: "Rezervisano", from: "Od", until: "Do", unbounded: "Datumi nisu podešeni" },
 };
 
-export function Studio() {
+export function Studio({ initialTab = "catalog" }: { initialTab?: (typeof tabs)[number] } = {}) {
   const [locale, setLocale] = useState<Locale>("ru");
   const [direction, setDirection] = useState<Direction>("pilates");
-  const [tab, setTab] = useState<(typeof tabs)[number]>("catalog");
+  const [tab, setTab] = useState<(typeof tabs)[number]>(initialTab);
   const { state, clientId, save, busy, refreshing, refresh } = useStudioData();
   const t = { ...messages[locale], ...bookingMessages[locale] };
   const account = accountText[locale];
